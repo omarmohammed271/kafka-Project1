@@ -1,0 +1,81 @@
+# Level 1 · API → Kafka → Postgres
+#   docker compose up -d        ← Kafka (3 brokers) + Kafka UI + Postgres
+#   docker compose down -v      ← stop + delete everything
+# The Python scripts (fake_api, producer, consumer) run on YOUR machine, in 3 terminals.
+
+x-kafka: &kafka
+  image: apache/kafka:3.8.1
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+    interval: 10s
+    timeout: 15s
+    retries: 12
+    start_period: 30s
+
+x-kafka-env: &kafka-env
+  KAFKA_PROCESS_ROLES: broker,controller
+  CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+  KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka-1:9093,2@kafka-2:9093,3@kafka-3:9093
+  KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+  KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+  KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+  KAFKA_DEFAULT_REPLICATION_FACTOR: 3
+  KAFKA_MIN_INSYNC_REPLICAS: 2
+  KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 3
+  KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 2
+  KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"     # topics are created on purpose, never by accident
+  KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+
+services:
+  kafka-1:
+    <<: *kafka
+    container_name: kafka-1
+    ports: ["29092:29092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 1
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-1:9092,EXTERNAL://localhost:29092
+
+  kafka-2:
+    <<: *kafka
+    container_name: kafka-2
+    ports: ["39092:39092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 2
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:39092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-2:9092,EXTERNAL://localhost:39092
+
+  kafka-3:
+    <<: *kafka
+    container_name: kafka-3
+    ports: ["49092:49092"]
+    environment:
+      <<: *kafka-env
+      KAFKA_NODE_ID: 3
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:49092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka-3:9092,EXTERNAL://localhost:49092
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:latest
+    container_name: kafka-ui
+    ports: ["8080:8080"]
+    depends_on:
+      kafka-1: { condition: service_healthy }
+    environment:
+      KAFKA_CLUSTERS_0_NAME: level-1
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka-1:9092,kafka-2:9092,kafka-3:9092
+
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    ports: ["5433:5432"]
+    environment:
+      POSTGRES_DB: hospital
+      POSTGRES_USER: hospital
+      POSTGRES_PASSWORD: hospital_pw
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
